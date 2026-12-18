@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="kk"><head><meta charset="utf-8"><title>3D Физиология зертханасы</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9cd3f5;font:13px system-ui,sans-serif;color:#fff}
+canvas#c{display:block;width:100%;height:100%;touch-action:none}
+.panel{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));width:250px;max-height:calc(100% - 20px);overflow:auto;background:rgba(15,23,42,.82);border-radius:12px;padding:10px;box-sizing:border-box}
+#L{left:8px}#R{right:8px}
+h1{font-size:15px;margin:0 0 6px}h3{font-size:12px;margin:8px 0 4px;color:#7dd3fc}
+label{display:block;margin-top:6px}input[type=range]{width:100%}
+button{background:#1e40af;color:#fff;border:0;border-radius:8px;padding:6px 8px;margin:2px 2px 0 0;font:inherit;cursor:pointer}
+button:hover{background:#2563eb}button.sel{background:#e11d48}
+canvas.g{width:100%;height:62px;background:#020617;border-radius:6px;display:block}
+.bar{height:8px;background:#334155;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#22c55e}
+#info{font-size:12px;line-height:1.4;min-height:60px}
+.shake{animation:sh .4s}
+@keyframes sh{0%,100%{transform:translateX(0)}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+#q button{display:block;width:100%;text-align:left}
+@media(max-width:760px){.panel{top:auto;bottom:calc(6px + env(safe-area-inset-bottom,0px));width:calc(50% - 10px);max-height:46%}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="L" class="panel">
+<h1>Адам физиологиясы · 3D зертхана</h1>
+<label>Жылдамдық: <b id="vk"></b> · <span id="gait"></span><input id="spd" type="range" min="0" max="10" step="0.05" value="1"></label>
+<label>Тері / киім мөлдірлігі<input id="tr" type="range" min="0" max="1" step="0.01" value="0"></label>
+<h3>Мүшелер (шертіңіз немесе батырма)</h3><div id="ob"></div>
+<h3>Ақпарат</h3><div id="info">Мүшені таңдаңыз. Дененің ішін көру үшін мөлдірлікті арттырыңыз. Тінтуірмен айналдырып, дөңгелекпен жақындатыңыз.</div>
+</div>
+<div id="R" class="panel">
+<h3>ЭКГ · <span id="bpm"></span> соққы/мин</h3><canvas id="ecg" class="g" width="230" height="62"></canvas>
+<h3>Тыныс · <span id="rr"></span> рет/мин</h3><canvas id="br" class="g" width="230" height="62"></canvas>
+<h3>Аяққа түсетін жүктеме: <span id="nkg"></span> Н/кг</h3><div class="bar"><i id="lb"></i></div>
+<h3>Өзін-өзі тексеру · ұпай <span id="sc">0/0</span></h3>
+<div id="q"><div id="qt" style="margin-bottom:4px"></div><div id="qo"></div><button id="hb" style="background:#7c3aed">Подсказка</button><div id="qh" style="font-size:12px;margin-top:4px;color:#fde68a"></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const V3=THREE.Vector3,$=id=>document.getElementById(id);
+const cv=$('c'),renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,1,.05,300);
+function canvasTex(w,h,fn){const c=document.createElement('canvas');c.width=w;c.height=h;fn(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);return t;}
+scene.background=canvasTex(8,256,(g,w,h)=>{const gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,'#2f7fd6');gr.addColorStop(.7,'#8ecdf5');gr.addColorStop(1,'#d9f0ff');g.fillStyle=gr;g.fillRect(0,0,w,h);});
+scene.fog=new THREE.Fog(0xcdeaff,40,110);
+scene.add(new THREE.HemisphereLight(0xcfe8ff,0x4a6b3a,.75));
+const sun=new THREE.DirectionalLight(0xfff0d0,.9);sun.position.set(4,9,8);scene.add(sun);
+// ---------- materials ----------
+const M=(c,o)=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.65},o||{}));
+const SK=0xd9a384,skinC=new THREE.Color(SK),redC=new THREE.Color(0x8c1c1c),hotC=new THREE.Color(0xff3b10);
+const skinM=M(SK,{side:2,transparent:true}),clothM=M(0x2f6fdb,{side:2,transparent:true}),shortM=M(0x20232a,{side:2,transparent:true});
+const legM=M(SK),bodyM=M(SK),whiteM=M(0xffffff),darkM=M(0x111111),hairM=M(0x2a1a10),lipM=M(0xb5555a),shoeM=M(0xf2f2f2);
+const sphG=new THREE.SphereGeometry(1,20,14);
+function ell(p,m,x,y,z,sx,sy,sz,rz){const o=new THREE.Mesh(sphG,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);if(rz)o.rotation.z=rz;p.add(o);return o;}
+function limb(len,r0,r1,m){const pts=[];for(let i=0;i<=10;i++){const t=i/10;pts.push(new THREE.Vector2(r0+(r1-r0)*t+.008*Math.sin(Math.PI*t),-len*t));}return new THREE.Mesh(new THREE.LatheGeometry(pts,16),m);}
+function tube(p,pts,r,m){const c=new THREE.CatmullRomCurve3(pts.map(a=>new V3(a[0],a[1],a[2])));const o=new THREE.Mesh(new THREE.TubeGeometry(c,24,r,8),m);p.add(o);return o;}
+// ---------- human ----------
+const human=new THREE.Group();human.rotation.y=Math.PI/2;scene.add(human);
+const root=new THREE.Group();human.add(root);
+const spine=new THREE.Group();spine.position.y=.92;root.add(spine);
+ell(spine,skinM,0,-.02,0,.17,.1,.11);                 // pelvis
+ell(spine,shortM,0,-.03,0,.178,.09,.118);             // shorts waist
+ell(spine,skinM,0,.12,0,.15,.17,.1);                  // abdomen
+ell(spine,skinM,0,.37,0,.21,.19,.125);                // chest
+const top=new THREE.Mesh(new THREE.CylinderGeometry(.2,.17,.17,20,1,true),clothM);top.position.set(0,.4,0);top.scale.z=.64;spine.add(top);
+const lg=[],bodyMus=[];
+[-1,1].forEach(s=>{bodyMus.push(ell(spine,bodyM,s*.085,.38,.095,.09,.06,.045));   // pecs
+ bodyMus.push(ell(spine,bodyM,s*.07,.55,-.02,.09,.04,.06));                       // trapezius
+ bodyMus.push(ell(spine,bodyM,s*.2,.5,0,.07,.07,.07));});                         // delts
+for(let r=0;r<3;r++)[-1,1].forEach(s=>bodyMus.push(ell(spine,bodyM,s*.036,.23-r*.05,.093,.032,.02,.016)));
+const neck=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,.14,14),skinM);neck.position.y=.6;spine.add(neck);
+// head
+const head=new THREE.Group();head.position.y=.62;spine.add(head);
+ell(head,skinM,0,.14,0,.1,.125,.11);
+ell(head,hairM,0,.17,-.012,.104,.125,.114).scale.y=.12+.0;head.children[1].position.y=.2;
+[-1,1].forEach(s=>{ell(head,whiteM,s*.04,.16,.094,.019,.014,.012);ell(head,darkM,s*.04,.16,.104,.009,.009,.005);
+ const b=ell(head,hairM,s*.04,.19,.098,.03,.006,.01);b.rotation.z=-s*.2;ell(head,skinM,s*.105,.14,0,.012,.03,.02);});
+const nose=new THREE.Mesh(new THREE.ConeGeometry(.014,.045,10),skinM);nose.rotation.x=Math.PI/2;nose.position.set(0,.125,.115);head.add(nose);
+ell(head,lipM,0,.085,.1,.028,.008,.012);ell(head,lipM,0,.074,.098,.024,.007,.011);
+// arms
+const arms=[];
+[-1,1].forEach(s=>{const sh=new THREE.Group();sh.position.set(s*.23,.52,0);spine.add(sh);
+ sh.add(limb(.3,.05,.042,skinM));bodyMus.push(ell(sh,bodyM,0,-.12,.025,.042,.09,.042),ell(sh,bodyM,0,-.12,-.03,.035,.08,.035));
+ const el=new THREE.Group();el.position.y=-.3;sh.add(el);el.add(limb(.27,.04,.026,skinM));
+ bodyMus.push(ell(el,bodyM,0,-.06,.01,.04,.09,.036));ell(el,skinM,0,-.3,.01,.03,.05,.02);
+ arms.push({sh,el,s});});
+// legs
+const legs=[];
+[-1,1].forEach(s=>{const th=new THREE.Group();th.position.set(s*.09,.92,0);root.add(th);
+ th.add(limb(.42,.075,.055,skinM));const sht=new THREE.Mesh(new THREE.CylinderGeometry(.088,.084,.22,16,1,true),shortM);sht.position.y=-.1;th.add(sht);
+ const q=ell(th,legM,0,-.2,.04,.065,.15,.055),ham=ell(th,legM,0,-.2,-.035,.06,.14,.045);
+ const kn=new THREE.Group();kn.position.y=-.42;th.add(kn);kn.add(limb(.42,.055,.035,skinM));
+ const calf=ell(kn,legM,0,-.12,-.03,.05,.12,.05);ell(kn,legM,0,-.14,.025,.03,.14,.025);
+ const ft=new THREE.Mesh(new THREE.BoxGeometry(.07,.07,.2),shoeM);ft.position.set(0,-.42,.05);kn.add(ft);
+ legs.push({th,kn,q,calf,s,ham});});
+const shadow=new THREE.Mesh(new THREE.CircleGeometry(.3,20),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.28}));
+shadow.rotation.x=-Math.PI/2;shadow.position.y=.012;shadow.scale.set(1.3,.6,1);scene.add(shadow);
+// ---------- organs ----------
+const organs={},pick=[];let cur;
+const OM=c=>{const m=M(c,{roughness:.45});cur.push(m);return m;};
+function mk(id,kz,lat,func,hint,parent,pos,d,fn){cur=[];const g=new THREE.Group();g.position.set(pos[0],pos[1],pos[2]);parent.add(g);fn(g);
+ g.traverse(o=>{if(o.isMesh){o.userData.oid=id;pick.push(o);}});organs[id]={id,kz,lat,func,hint,g,mats:cur,d};}
+mk('heart','Жүрек','Cor','Қанды организмге айдайтын төрт камералы бұлшықет сорғы.','4 камера: 2 жүрекше, 2 қарынша. Сол қарынша қолқаға қан айдайды.',spine,[.04,.36,.03],.55,g=>{
+ const r=OM(0xb3202a);g.rotation.z=.4;
+ ell(g,r,.01,-.01,0,.036,.052,.036);ell(g,OM(0x9e1b25),-.025,0,.012,.03,.045,.03);
+ ell(g,OM(0xc0303a),.03,.045,-.02,.022,.02,.022);ell(g,OM(0xc0303a),-.035,.04,-.005,.024,.022,.022);
+ tube(g,[[.01,.04,0],[.01,.09,0],[.03,.12,-.005],[.055,.1,-.01],[.055,.03,-.02]],.011,OM(0xd32f2f));
+ [[.01,.1],[.03,.12],[.045,.11]].forEach(a=>tube(g,[[a[0],a[1],0],[a[0]+.005,a[1]+.03,0]],.005,OM(0xd32f2f)));
+ tube(g,[[-.01,.03,.02],[-.03,.07,0],[-.05,.08,-.01]],.008,OM(0x3b6fd0));tube(g,[[-.04,.04,0],[-.04,.12,0]],.008,OM(0x2f55a8));});
+mk('lungs','Өкпе','Pulmones','Газ алмасу: оттегі қанға өтеді, көмірқышқыл газы шығады.','Трахея бронхтарға тарайды; ауа альвеолаларға жетеді. Тыныс ырғағымен кеңейеді.',spine,[0,.4,-.01],.65,g=>{
+ const m=OM(0xe79aa0);[-1,1].forEach(s=>{const k=s>0?.88:1;ell(g,m,s*.085,.04,0,.055*k,.07,.06);ell(g,m,s*.085,-.05,-.005,.06*k,.085,.065);
+  tube(g,[[0,.06,0],[s*.04,0,0],[s*.07,-.04,0]],.008,OM(0xe8e0d0));});
+ const t=new THREE.Mesh(new THREE.CylinderGeometry(.012,.012,.16,10),OM(0xe8e0d0));t.position.y=.13;g.add(t);});
+mk('brain','Ми','Cerebrum','Жүйке жүйесін басқарады: ойлау, қозғалыс, сезім.','Екі жарты шар; қатпарлар бетін ұлғайтады. Бас сүйегінің ішінде.',head,[0,.15,0],.55,g=>{
+ const m=OM(0xe8a0b0);[-1,1].forEach(s=>{const gm=new THREE.IcosahedronGeometry(1,4),p=gm.attributes.position;
+  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),d=1+.07*Math.sin(9*x+3*y)*Math.sin(8*y+5*z)+.04*Math.sin(12*z+4*x);p.setXYZ(i,x*d,y*d,z*d);}
+  gm.computeVertexNormals();const o=new THREE.Mesh(gm,m);o.position.x=s*.033;o.scale.set(.045,.06,.078);g.add(o);});
+ ell(g,OM(0xc77d8c),0,-.05,-.055,.04,.025,.03);});
+mk('liver','Бауыр','Hepar','Зат алмасу, у заттарды залалсыздандыру, өт өндіру.','Оң жақ қабырға астында орналасқан ең ірі ішкі без.',spine,[-.065,.2,.025],.5,g=>{
+ ell(g,OM(0x7a3b1d),0,0,0,.085,.045,.055,.2);ell(g,OM(0x6b3118),.05,-.01,.01,.04,.03,.04);ell(g,OM(0x3f8f4a),-.01,-.04,.03,.012,.018,.012);});
+mk('stomach','Асқазан және ішек','Gaster et intestinum','Тамақты қорытады, қоректік заттарды қанға сіңіреді.','Асқазан қышқылмен ыдыратады, жіңішке ішек сіңіреді.',spine,[.05,.15,.03],.5,g=>{
+ ell(g,OM(0xd9808a),.02,.05,0,.045,.06,.04,-.6);const pts=[];
+ for(let r=0;r<4;r++)for(let k=0;k<7;k++){const x=((r%2)?(6-k):k)*.0233-.07;pts.push([x-.05,(.13-.03*r)-.15,.02-.03+.01*Math.sin(k+r)]);}
+ tube(g,pts,.011,OM(0xe2a37e));});
+mk('kidneys','Бүйрек','Renes','Қанды сүзіп, зәр түзеді; су-тұз тепе-теңдігін ұстайды.','Бел аймағында омыртқаның екі жағында, бұршақ пішінді.',spine,[0,.15,-.065],.55,g=>{
+ const m=OM(0x8c2f39);[-1,1].forEach(s=>{const o=new THREE.Mesh(new THREE.TorusGeometry(.022,.015,8,16,Math.PI*1.6),m);o.position.x=s*.085;o.scale.z=1.3;if(s>0)o.rotation.z=Math.PI;g.add(o);
+  ell(g,OM(0xe0b030),s*.085,.045,0,.016,.008,.014);});});
+const olist=Object.keys(organs);
+// ---------- scenery ----------
+const grassT=canvasTex(128,128,(g,w,h)=>{g.fillStyle='#4c9a35';g.fillRect(0,0,w,h);for(let i=0;i<900;i++){g.fillStyle='hsl('+(90+Math.random()*30)+',55%,'+(28+Math.random()*20)+'%)';g.fillRect(Math.random()*w,Math.random()*h,2,5);}});
+grassT.wrapS=grassT.wrapT=THREE.RepeatWrapping;grassT.repeat.set(80,48);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,120),new THREE.MeshLambertMaterial({map:grassT}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const trkT=canvasTex(256,64,(g,w,h)=>{g.fillStyle='#b4533a';g.fillRect(0,0,w,h);g.fillStyle='#fff';g.fillRect(0,0,w,3);g.fillRect(0,h-3,w,3);g.fillRect(0,h/2-1,w*.4,2);g.fillRect(w-3,0,3,h);});
+trkT.wrapS=trkT.wrapT=THREE.RepeatWrapping;trkT.repeat.set(40,1);
+const track=new THREE.Mesh(new THREE.PlaneGeometry(200,2.6),new THREE.MeshLambertMaterial({map:trkT}));track.rotation.x=-Math.PI/2;track.position.y=.006;scene.add(track);
+const glow=canvasTex(128,128,(g)=>{const r=g.createRadialGradient(64,64,0,64,64,64);r.addColorStop(0,'rgba(255,255,230,1)');r.addColorStop(.25,'rgba(255,240,170,.8)');r.addColorStop(1,'rgba(255,230,120,0)');g.fillStyle=r;g.fillRect(0,0,128,128);});
+const sunS=new THREE.Sprite(new THREE.SpriteMaterial({map:glow,fog:false,blending:THREE.AdditiveBlending,depthWrite:false}));sunS.scale.set(26,26,1);sunS.position.set(-18,22,-70);scene.add(sunS);
+const scroll=[];
+function addScroll(o,range,sp){scene.add(o);scroll.push({o,range,sp});}
+for(let i=0;i<14;i++){const t=new THREE.Group();const tr=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,1.6,8),M(0x6b4423));tr.position.y=.8;t.add(tr);
+ const l1=new THREE.Mesh(new THREE.ConeGeometry(1.2,2.4,9),M(0x2f7d32));l1.position.y=2.4;t.add(l1);const l2=new THREE.Mesh(new THREE.ConeGeometry(.9,2,9),M(0x389a3c));l2.position.y=3.5;t.add(l2);
+ const s=.8+Math.random()*.8;t.scale.set(s,s,s);t.position.set(-45+i*6.8+Math.random()*3,0,-(5+Math.random()*10));addScroll(t,50,1);}
+for(let i=0;i<3;i++){const g=new THREE.Group();const p=new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,1.3,6),M(0x555555));p.position.y=.65;g.add(p);
+ const tx=canvasTex(128,64,(c)=>{c.fillStyle='#fff';c.fillRect(0,0,128,64);c.fillStyle='#c62828';c.fillRect(0,0,128,8);c.fillStyle='#000';c.font='bold 34px sans-serif';c.textAlign='center';c.fillText((i+1)*100+' м',64,46);});
+ const b=new THREE.Mesh(new THREE.PlaneGeometry(1,.5),new THREE.MeshBasicMaterial({map:tx,side:2}));b.position.y=1.3;g.add(b);g.position.set(-30+i*30,0,-2);addScroll(g,50,1);}
+for(let i=0;i<7;i++){const c=new THREE.Group();for(let k=0;k<5;k++){const s=new THREE.Mesh(sphG,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,fog:false}));s.position.set(k*1.6-3,Math.random()*.8,Math.random());s.scale.set(2+Math.random(),1.2,1.4);c.add(s);}
+ c.position.set(-60+i*20,14+Math.random()*8,-45-Math.random()*20);addScroll(c,70,.12);}
+// ---------- camera / input ----------
+let th=.95,ph0=1.42,dist=4.6;const tgt=new V3(0,.95,0),gt=new V3(0,.95,0);let gd=4.6,sel=null;
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+let down=null,moved=0;
+cv.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY};moved=0;cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;moved+=Math.abs(dx)+Math.abs(dy);th-=dx*.006;ph0=Math.max(.3,Math.min(2.2,ph0-dy*.005));down={x:e.clientX,y:e.clientY};});
+cv.addEventListener('pointerup',e=>{if(moved<6&&+$('tr').value>.3){const r=cv.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1),cam);
+ const h=ray.intersectObjects(pick)[0];if(h)select(h.object.userData.oid);}down=null;});
+cv.addEventListener('wheel',e=>{e.preventDefault();gd=Math.max(.4,Math.min(9,gd*(1+e.deltaY*.001)));},{passive:false});
+// ---------- UI ----------
+const ob=$('ob');olist.forEach(id=>{const b=document.createElement('button');b.textContent=organs[id].kz;b.id='b_'+id;b.onclick=()=>select(sel===id?null:id);ob.appendChild(b);});
+const all=document.createElement('button');all.textContent='Тұтас дене';all.onclick=()=>select(null);ob.appendChild(all);
+function select(id){sel=id;olist.forEach(k=>{$('b_'+k).className=k===id?'sel':'';organs[k].mats.forEach(m=>{m.transparent=!!id&&k!==id;m.opacity=(id&&k!==id)?.22:1;m.depthWrite=!(id&&k!==id);m.emissive.setHex(k===id?0x331111:0);});});
+ if(id){const o=organs[id];if(+$('tr').value<.88)$('tr').value=.9;gd=o.d;$('info').innerHTML='<b>'+o.kz+'</b> <i>('+o.lat+')</i><br>'+o.func+'<br><span style="color:#fde68a">'+o.hint+'</span>';}
+ else{gd=4.6;$('info').textContent='Мүшені таңдаңыз.';}}
+// quiz
+let qs=0,qn=0,qcur=null,qorder=[];
+function nextQ(){if(!qorder.length)qorder=olist.slice().sort(()=>Math.random()-.5);const id=qorder.pop();qcur=id;$('qt').textContent='Қызметі: '+organs[id].func+' Қай мүше?';$('qh').textContent='';
+ const opts=olist.slice().sort(()=>Math.random()-.5).filter(k=>k!==id).slice(0,3).concat(id).sort(()=>Math.random()-.5);
+ $('qo').innerHTML='';opts.forEach(k=>{const b=document.createElement('button');b.textContent=organs[k].kz+' ('+organs[k].lat+')';b.onclick=()=>{qn++;if(k===qcur){qs++;$('sc').textContent=qs+'/'+qn;nextQ();}else{$('sc').textContent=qs+'/'+qn;const p=$('R');p.classList.remove('shake');void p.offsetWidth;p.classList.add('shake');$('qh').textContent='Қате! Подсказканы қараңыз.';}};$('qo').appendChild(b);});}
+$('hb').onclick=()=>{$('qh').textContent=organs[qcur].hint;};nextQ();
+// ---------- graphs ----------
+const ecgH=new Array(230).fill(0),brH=new Array(230).fill(0);let ecgP=0,brP=0;
+const gs=(p,c,w)=>Math.exp(-Math.pow((p-c)/w,2));
+const ecgF=p=>.12*gs(p,.18,.04)-.15*gs(p,.28,.012)+gs(p,.31,.014)-.25*gs(p,.34,.012)+.3*gs(p,.55,.06);
+function plot(id,arr,col,sc){const c=$(id),g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();arr.forEach((v,i)=>{const y=c.height*.5-v*sc;i?g.lineTo(i,y):g.moveTo(i,y);});g.stroke();}
+// ---------- loop ----------
+let ph=0,last=performance.now(),tt=0;const tmp=new V3();
+function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/1000);last=now;tt+=dt;
+ const spd=+$('spd').value,s=spd/10,t=+$('tr').value,v=1.2+spd*.95;
+ ph+=dt*(5+spd*1.7);
+ const amp=.3+.55*s,a2=.3+.9*s;
+ legs.forEach(l=>{const a=ph+(l.s>0?0:Math.PI);l.th.rotation.x=-amp*Math.sin(a);l.kn.rotation.x=.1+(.2+1.2*s)*Math.max(0,Math.cos(a));
+  l.q.scale.z=.055*(1+.3*Math.max(0,Math.cos(a))*(.4+s));l.calf.scale.z=.05*(1+.3*Math.max(0,-Math.cos(a))*(.4+s));});
+ arms.forEach(a=>{a.sh.rotation.x=(a.s>0?1:-1)*a2*Math.sin(ph);a.el.rotation.x=-(.3+1.0*s)-.15*s*Math.sin(ph*2);});
+ const lean=.04+.28*s;spine.rotation.x=lean;spine.rotation.y=.12*s*Math.sin(ph);
+ head.rotation.x=-lean*.85+.03*Math.sin(ph*2)*(.5+s);head.rotation.z=.04*s*Math.sin(ph);
+ root.position.y=.012+(.02+.07*s)*Math.abs(Math.cos(ph));
+ // physiology
+ const bpm=70+spd*11,rr=14+spd*3.5,nkg=9.81*(1.1+.25*spd),ld=Math.min(1,nkg/35.3);
+ ecgP+=dt*bpm/60;const pe=ecgP%1;brP+=dt*rr/60;
+ ecgH.push(ecgF(pe));ecgH.shift();const bv=Math.sin(Math.PI*2*brP)*(.35+.6*s);brH.push(bv);brH.shift();
+ plot('ecg',ecgH,'#22c55e',26);plot('br',brH,'#38bdf8',26);
+ organs.heart.g.scale.setScalar(1+.14*gs(pe,.33,.07)*(1+.3*s));organs.lungs.g.scale.set(1+.09*bv,1+.12*bv,1+.1*bv);
+ // skin / muscle colours
+ const op=1-t*.97;[skinM,clothM,shortM].forEach(m=>{m.opacity=op;m.transparent=t>.01;m.depthWrite=t<.05;});
+ legM.color.copy(skinC).lerp(redC,t).lerp(hotC,ld*.9);legM.emissive.copy(hotC).multiplyScalar(ld*.2);
+ bodyM.color.copy(skinC).lerp(redC,t).lerp(hotC,ld*.45);bodyM.emissive.copy(hotC).multiplyScalar(ld*.1);
+ // world scroll
+ grassT.offset.x+=v*dt/2.5;trkT.offset.x+=v*dt/5;
+ scroll.forEach(k=>{k.o.position.x-=v*dt*k.sp;if(k.o.position.x<-k.range)k.o.position.x+=k.range*2;});
+ // camera
+ if(sel){organs[sel].g.getWorldPosition(tmp);gt.copy(tmp);}else gt.set(0,.95,0);
+ tgt.lerp(gt,.1);dist+=(gd-dist)*.1;
+ cam.position.set(tgt.x+dist*Math.sin(ph0)*Math.sin(th),tgt.y+dist*Math.cos(ph0),tgt.z+dist*Math.sin(ph0)*Math.cos(th));cam.lookAt(tgt);
+ // HUD
+ $('vk').textContent=(v*3.6).toFixed(1)+' км/сағ';$('gait').textContent=spd<2?'Жүріс':spd<5?'Жеңіл жүгіріс':spd<8?'Жүгіріс':'Спринт';
+ $('bpm').textContent=Math.round(bpm);$('rr').textContent=Math.round(rr);$('nkg').textContent=nkg.toFixed(1);
+ $('lb').style.width=(ld*100)+'%';$('lb').style.background=ld<.4?'#22c55e':ld<.7?'#eab308':'#ef4444';
+ renderer.render(scene,cam);}
+requestAnimationFrame(loop);
+})();
+</script></body></html>
